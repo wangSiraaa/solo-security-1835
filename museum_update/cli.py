@@ -239,6 +239,27 @@ def cmd_report(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_handover(args: argparse.Namespace) -> int:
+    """路由到馆际移交子系统的独立参数解析器。
+
+    主 CLI 的全局 ``--state-dir`` 写在 ``handover`` 之前；handover 解析器
+    在每个子命令上也提供同名参数，因此把前置的全局状态目录搬成
+    ``handover <cmd> --state-dir ...`` 形式再转交。
+    """
+    from .handover.cli import build_handover_parser, main as handover_main
+
+    argv = list(getattr(args, "handover_argv", []) or [])
+    state_dir = getattr(args, "state_dir", None)
+    if state_dir and "--state-dir" not in argv and not any(
+        a.startswith("--state-dir=") for a in argv
+    ):
+        argv.extend(["--state-dir", str(state_dir)])
+    # 主解析器的 help 动作会抢先拦截 --help/-h；这里转交给 handover 自己的解析器。
+    if any(a in ("-h", "--help") for a in argv):
+        build_handover_parser().parse_args(argv)  # 触发 handover 帮助并退出
+    return int(handover_main(argv) or 0)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="museum_update",
@@ -335,6 +356,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("report", help="输出全部 Markdown 记录")
     p.set_defaults(func=cmd_report)
+
+    p = sub.add_parser(
+        "handover",
+        help="馆际移交：两馆预切互不相交时段的唯一影印件交割（办法二）",
+        add_help=False,
+    )
+    p.add_argument(
+        "handover_argv",
+        nargs=argparse.REMAINDER,
+        help="传递给 museum_update.handover 的参数，如 handover init WEST ...",
+    )
+    p.set_defaults(func=cmd_handover)
     return parser
 
 

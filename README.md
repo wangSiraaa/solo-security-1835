@@ -9,7 +9,10 @@
 - 掉电后从原子写入的持久 JSON / JSONL 日志继续；
 - 按机器号解释最后到底启动了第五代、第六代，还是已停用；
 - 三个逻辑班次后的第五代统一停用；
-- 同一起点的“一直健康”和“首次成功后又失败”回放。
+- 同一起点的“一直健康”和“首次成功后又失败”回放；
+- **馆际移交**：西馆/东馆两个离线终端之间，按馆际柜预切的互不相交班拍
+  时段完成唯一影印件的交割、身份核验、丢单找回与留案（`handover` 子命令，
+  见 [`HANDOVER.md`](HANDOVER.md)）。
 
 ## 先给结论：什么时候可以烧掉回旧版的桥？
 
@@ -42,10 +45,11 @@
 它会：
 
 1. 重新生成示例第六代包和批准摘要；
-2. 运行 8 个单元测试；
+2. 运行 20 个单元测试（含 12 个馆际移交测试）；
 3. 实际执行验收脚本并改写 `records/acceptance-demo.md`；
-4. 用三台模拟机重放两种未来和一个提前烧桥反事实；
-5. 生成 `records/summary.md`。
+4. 实际执行馆际移交演练并改写 `records/handover-demo.md`（四个演练情境、32 个核对点）；
+5. 用三台模拟机重放两种未来和一个提前烧桥反事实；
+6. 生成 `records/summary.md`。
 
 只跑测试：
 
@@ -188,6 +192,56 @@ python3 -m museum_update --state-dir /tmp/museum-lab operate M2 \
 ```
 
 机器已停用、最近开机失败/被阻止，或当前代次已被班点策略禁止时，操作会被拒绝。
+
+### 6. 馆际移交：西馆停电后东馆能否兑现影印领取单
+
+在馆内更新控制器之上新增了跨馆**唯一影印件交割**子系统
+（`museum_update/handover/`，详见 [`HANDOVER.md`](HANDOVER.md)）。
+题目给了两种交割办法，本项目只实现**办法二：馆际柜事先给两站互不相交的
+办理时段，切班凭对齐班钟和各自领取回执，无须切班当时联络，也不为急单
+提前接班**。它复用本项目的持久 JSON/JSONL、HMAC 回执、班次时钟和
+掉电续跑约定。
+
+核心规则：
+
+- 每批影印件只有一份，以原件编号 `item_no` 为唯一交割键；
+- 具名单必须有案号、指定领件人、领取截止拍；西馆签旧收条；
+- 西馆 `basis-issue` 必须同时满足：在自己的窗口内、组件能力
+  （馆际柜签名、绑定组件/整套摘要与代次）有效、且控制器状态证明该真机
+  当前现役第 6 代并有最近合格签名回执——候用区/回退/失败的一代不能签；
+- 西馆 `seal` 封住自己的办理权后导出签名联单；东馆只在自己的窗口内
+  `pouch-import` 验签接手；
+- 东馆 `pickup` 同时核验“本柜清验的原件编号 + 现场领件人=指定人 +
+  旧收条签名/案号/件号/截止拍”，且确有承担资格、手中有件、未交过，
+  才签一次 `PICK-*`；重复请求只找回已签收条；
+- 联单丢失时只认可签名**未交证**（且实物随证到达）或本柜**实物保管证明**，
+  否则 `retain` 留案；候办通知不算已交。
+
+一键演练四个题目情境（条件齐备可交 / 组件回退不再承办不能沿旧依据 /
+重启新版改领件人不交 / 答复丢失重开两站核权与物）：
+
+```bash
+PYTHONPATH=. python3 scripts/handover_demo.py
+# 实际命令与 32 个自动核对点写入 records/handover-demo.md
+```
+
+手动入口（每个馆站一个 `--state-dir`，馆际柜一个目录，跨站验签用
+`keyring` 生成的密钥环）：
+
+```bash
+python3 -m museum_update handover bureau-init --bureau-dir /tmp/ho/bureau --force
+python3 -m museum_update handover init WEST --state-dir /tmp/ho/west \
+  --bureau-dir /tmp/ho/bureau --label 西馆 --force
+python3 -m museum_update handover init EAST --state-dir /tmp/ho/east \
+  --bureau-dir /tmp/ho/bureau --label 东馆 --force
+python3 -m museum_update handover keyring --station-dir /tmp/ho/west \
+  --station-dir /tmp/ho/east --out /tmp/ho/keyring.json
+python3 -m museum_update handover inspect --state-dir /tmp/ho/east --case-id CASE-001 --tick 4
+```
+
+退出码：`0` 成功；`2` 业务/签名/身份/资格拒绝；`3` 当前班拍不在授权
+时段（stderr 明确说明第几拍、为何暂不能办）。完整时序、状态机和四演练
+结论见 [`HANDOVER.md`](HANDOVER.md) 与 [`records/handover-demo.md`](records/handover-demo.md)。
 
 ## 掉电恢复
 
